@@ -132,18 +132,18 @@ rs <- readRDS("Outputs/kt_div_rasters.rds")
 
 spatial_info <- data.frame(sp_values = rs$species_phy@data@values,
                            kt_values = rs$karyotype_phy@data@values,
-                           nt_values = rs$nearest.taxon.index@data@values)
+                           nti_values = rs$nearest.taxon.index@data@values)
 
 #all grid squares with 1 species MUST have 1 karyotype group and unspecified NTI
 sp2 <- which(spatial_info$sp_values>1) #exclude them from the analysis
 
 library("MASS")
 library("ggplot2")
-nbinom <- glm.nb(kt_values ~ sp_values + nt_values, data = spatial_info[sp2,])
-poisson <- glm(kt_values ~ sp_values + nt_values, data = spatial_info[sp2,], family = "poisson")
-standard <- glm(kt_values ~ sp_values + nt_values, data = spatial_info[sp2,])
+nbinom <- glm.nb(kt_values ~ sp_values + nti_values, data = spatial_info[sp2,])
+poisson <- glm(kt_values ~ sp_values + nti_values, data = spatial_info[sp2,], family = "poisson")
+standard <- glm(kt_values ~ sp_values + nti_values, data = spatial_info[sp2,])
 standard_nonti <- glm(kt_values ~ sp_values, data = spatial_info[sp2,])
-std_x_nti <- glm(kt_values ~ sp_values* nt_values, data = spatial_info[sp2,])
+std_x_nti <- glm(kt_values ~ sp_values* nti_values, data = spatial_info[sp2,])
 
 #COMPARE THESE 4 MODELS
 modelcomp <- data.frame(model = c("nbinom","poisson",
@@ -159,26 +159,79 @@ modelcomp <- data.frame(model = c("nbinom","poisson",
 spatial_info$predkt <- NA
 spatial_info$predkt[sp2] <- predict(std_x_nti)
 
-ggplot(data = spatial_info[sp2,], aes(x = sp_values, y = nt_values, color = predkt))+
+ggplot(data = spatial_info[sp2,], aes(x = sp_values, y = nti_values, color = predkt))+
   geom_point( size = 10)
 
 #sp and kt are positively correlated
-ggplot(data = spatial_info[sp2,], aes(x = sp_values, y = kt_values))+
-  geom_jitter(aes(color = nt_values))+
-  geom_smooth()
+spkt <- ggplot(data = spatial_info[sp2,], aes(x = sp_values, y = kt_values))+
+  geom_jitter(aes(color = nti_values))+
+  geom_smooth(method = glm,formula = y ~ x)
 
 #sp and nti are positively correlated
-ggplot(data = spatial_info[sp2,], aes(x = sp_values, y = nt_values))+
+spnti <- ggplot(data = spatial_info[sp2,], aes(x = sp_values, y = nti_values))+
   geom_jitter(aes(color = kt_values))+
-  #geom_smooth(method = "glm")+
   geom_smooth(method = glm,formula = y ~ x)
+
+ktnti <- ggplot(data = spatial_info[sp2,], aes(x = kt_values, y = nti_values))+
+  geom_jitter(aes(color = sp_values))+
+  geom_smooth(method = glm,formula = y ~ x)
+
+#sp and nti are positively correlated
+spnti <- ggplot(data = spatial_info[sp2,], aes(x = sp_values, y = nti_values))+
+  geom_jitter(aes(color = kt_values))+
+  geom_smooth(method = glm,formula = y ~ x)
+
+QQsp <- ggplot(data = spatial_info[sp2,], aes(sample = sp_values)) + 
+  #stat_qq_band()+
+  stat_qq() + stat_qq_line() + labs( x = "Theoretical Quantiles",
+                                     y = "Sample Quantiles",
+                                     title = "Q-Q plot of Species Richness")
+
+QQkt <- ggplot(data = spatial_info[sp2,], aes(sample = kt_values)) + 
+  stat_qq() + stat_qq_line() + labs( x = "Theoretical Quantiles",
+                                     y = "Sample Quantiles",
+                                     title = "Q-Q plot of Karyotype Richness")
+
+QQnti <- ggplot(data = spatial_info[sp2,], aes(sample = nti_values)) + 
+  stat_qq() + stat_qq_line() + labs( x = "Theoretical Quantiles",
+                                     y = "Sample Quantiles",
+                                     title = "Q-Q plot of NTI values")
+
+QQresid_simple <- ggplot(data = data.frame(standard_nonti$residuals), 
+                         aes(sample = standard_nonti.residuals)) + 
+  stat_qq() + stat_qq_line() + labs( x = "Theoretical Quantiles",
+                                     y = "Sample Quantiles",
+                                     title = "Q-Q plot of residuals for kt ~ sp")
+QQresid_add <- ggplot(data = data.frame(standard$residuals), 
+                         aes(sample = standard.residuals)) + 
+  stat_qq() + stat_qq_line() + labs( x = "Theoretical Quantiles",
+                                     y = "Sample Quantiles",
+                                     title = "Q-Q plot of residuals for kt ~ sp + NTI")
+
+QQresid_mult <- ggplot(data = data.frame(std_x_nti$residuals), 
+                      aes(sample = std_x_nti.residuals)) + 
+  stat_qq() + stat_qq_line() + labs( x = "Theoretical Quantiles",
+                                     y = "Sample Quantiles",
+                                     title = "Q-Q plot of residuals for kt ~ sp * NTI")
+
+library('patchwork')
+
+QQplots <- (QQsp/QQkt/QQnti)|(QQresid_simple/QQresid_add/QQresid_mult)
+ggsave("Plots/QQplots.png",QQplots, width = 8, height = 8, units = "in")
+
+simplerelation <- spkt / spnti / ktnti
+
+ggsave("Plots/simple_relation.png",simplerelation, width = 8, height = 8, units = "in")
+
+
+
 
 # # when the ratio of kt/sp is higher, (closer to 1:1), nti is slightly higher
 # # more closely related communities have a slightly closer match between kt and sp richness
 # spatial_info$kt_sp_ratio <- spatial_info$kt_values/spatial_info$sp_values
-# summary(glm(nt_values~kt_sp_ratio , data = spatial_info[sp2,]))
+# summary(glm(nti_values~kt_sp_ratio , data = spatial_info[sp2,]))
 # 
-# ggplot(data = spatial_info[sp2,], aes(x = sp_values/nt_values, y = kt_values))+
+# ggplot(data = spatial_info[sp2,], aes(x = sp_values/nti_values, y = kt_values))+
 #   geom_jitter()+
 #   #geom_smooth(method = "glm")+
 #   geom_smooth(method = glm,formula = y ~ x)
@@ -206,19 +259,19 @@ nb <- nb2listw(nblist, zero.policy = TRUE)
 trW <- trW(as(nb,"CsparseMatrix"), type="mult")
 
 #Spatial Error Model
-errorSAR <- errorsarlm(kt_values ~ sp_values * nt_values , data = spatial_info, listw = nb, 
+errorSAR <- errorsarlm(kt_values ~ sp_values * nti_values , data = spatial_info, listw = nb, 
                        na.action = na.omit, zero.policy = T)
 #Spatial Lag model
-lagSAR <- lagsarlm(kt_values ~ sp_values * nt_values , data = spatial_info, listw = nb, 
+lagSAR <- lagsarlm(kt_values ~ sp_values * nti_values , data = spatial_info, listw = nb, 
                        na.action = na.omit, zero.policy = T, Durbin = FALSE)
 #spatial Durbin model
-durSAR <- lagsarlm(kt_values ~ sp_values * nt_values , data = spatial_info, listw = nb, 
+durSAR <- lagsarlm(kt_values ~ sp_values * nti_values , data = spatial_info, listw = nb, 
                    na.action = na.omit, zero.policy = T, Durbin = TRUE)
 #spatial autocorrelative model
-sacSAR <- sacsarlm(kt_values ~ sp_values * nt_values , data = spatial_info, listw = nb, 
+sacSAR <- sacsarlm(kt_values ~ sp_values * nti_values , data = spatial_info, listw = nb, 
                    na.action = na.omit, zero.policy = T, Durbin = FALSE)
 #general nested spatial model
-gnmSAR <- sacsarlm(kt_values ~ sp_values * nt_values , data = spatial_info, listw = nb, 
+gnmSAR <- sacsarlm(kt_values ~ sp_values * nti_values , data = spatial_info, listw = nb, 
                    na.action = na.omit, zero.policy = T, Durbin = TRUE)
 
 modelcomp <- rbind(modelcomp,c("errorSAR",logLik(errorSAR),AIC(errorSAR)))

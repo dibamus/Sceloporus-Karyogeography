@@ -19,6 +19,14 @@ Riv_matrix <- sapply(1:length(Riv$Focalspecies), function(x){
 
 colnames(Riv_matrix) <- row.names(Riv_matrix) 
 
+
+# How phylogenetically distant are sceloporus species pairs?
+
+phy <- readRDS(file = "Outputs/SceloporusTree.rds")
+phydist <- cophenetic(phy)
+row.names(phydist) <- gsub("Sceloporus_","",row.names(phydist))
+colnames(phydist) <- gsub("Sceloporus_","",colnames(phydist))
+
 # Which species have the same karyotypes?
 data <- SceloporusRanges$chromosome_group
 
@@ -47,6 +55,25 @@ intersects_df$Rivera <- sapply(1:dim(intersects_df)[1], function(x){
   else{return(NA)}
   
 })
+
+# for any pair of species names, find their phylogenetic distance
+
+finddist <- function(species1, species2, matrix){
+  if(all(c(species1,species2) %in% row.names(matrix))){
+    return(matrix[species1,species2])
+  }
+  else(NA)
+}
+
+#get phylogenetic distance and divide by 2 to get age of MRCA
+intersects_df$phydist <- sapply(1:length(intersects_df$row),
+                                function(x){
+                                  finddist(intersects_df[x,1],
+                                           intersects_df[x,2], phydist)/2 
+                                  #divide by 2 to get MRCA node age
+                                })
+
+
 #for any list of species names, mark the rows in which both those species are included
 relevantRows <- function(vec, df = intersects_df){
   sapply(1:dim(df)[1],function(x){
@@ -83,6 +110,37 @@ pairIndex <- function(vec , df = intersects_df){
   
   
 }
+
+#classify into 4 groups
+# 1 - kt FALSE GARD FALSE
+# 2 - kt FALSE GARD TRUE
+# 3 - kt TRUE GARD FALSE
+# 4 - kt TRUE GARD TRUE
+
+intersects_df$overlap_class <- sapply(1:length(intersects_df$row),
+                                   function(x){
+                                     if(!intersects_df[x,3]){
+                                       if(!intersects_df[x,4]){
+                                         return("no overlap")
+                                       }
+                                       else(return("geographic overlap only"))
+                                     }
+                                     if(intersects_df[x,3]){
+                                       if(!intersects_df[x,4]){
+                                         return("karyotypic overlap only")
+                                       }
+                                       else(return("karyotypic & geographic overlap"))
+                                     }
+                                     
+                                   }
+       )
+intersects_df$overlap_class <- factor(intersects_df$overlap_class, 
+                        levels= c("no overlap",
+                                  "geographic overlap only",
+                                  "karyotypic overlap only",
+                                  "karyotypic & geographic overlap"))
+
+
 
 saveRDS(intersects_df, file = "Outputs/intersects_df.RDS")
 
@@ -227,3 +285,73 @@ chi.Riv.focal <- associationTest( ~Karyotype + Rivera, intersects_df[which(inter
 def.focal <- associationTest( ~Karyotype + definite_overlaps, intersects_df[which(intersects_df$Riv_focal),])
 
 
+#phylogenetic distance versus overlap
+library(ggpubr)
+phy_dist_anova <- aov(phydist ~ overlap_class, data = intersects_df[which(intersects_df$focal),])
+
+tukey <- TukeyHSD(phy_dist_anova)
+tukey
+
+my_comparisons <- list( c("no overlap", "geographic overlap only"), 
+                        c("no overlap", "karyotypic overlap only"),
+                        c("no overlap", "karyotypic & geographic overlap"),
+                        c("geographic overlap only", "karyotypic overlap only"),
+                        c("geographic overlap only", "karyotypic & geographic overlap"),
+                        c("karyotypic overlap only", "karyotypic & geographic overlap"))
+
+phydist_anova <- ggplot(data = intersects_df[which(intersects_df$focal),], 
+       aes(x=overlap_class, y=phydist)) + 
+  geom_boxplot() +
+  stat_compare_means(comparisons = my_comparisons)+
+  ylab("Age of most recent common ancestor (Ma)")+
+  xlab("Overlap category")+
+  coord_flip()
+
+ggsave("Plots/phydist_anova.png",phydist_anova, width = 8, height = 8, units = "in")
+
+
+#Cochran-Mantel-Hanzel test
+# simplify phylogenetic distance into node height rounded to 10 Ma
+
+intersects_df <- readRDS("Outputs/intersects_df.RDS")
+intersects_df$phydist_rounded <- cut(intersects_df$phydist, 
+                                     breaks = c(0,5,10,15,20,40),
+                                     labels = c('0-5','5-10','10-15','15-20','20+'))
+library('reshape2')
+
+m <- matrix(c(as.character(intersects_df$Karyotype),
+            as.character(intersects_df$GARD),
+            as.character(intersects_df$phydist_rounded)), ncol = 3)
+
+intersects_df$Karyotype <- factor(intersects_df$Karyotype)
+levels(intersects_df$Karyotype) <- c("Karyotype-","Karyotype +")
+
+intersects_df$GARD <- factor(intersects_df$GARD)
+levels(intersects_df$GARD) <- c("GARD-","GARD +")
+
+
+t0 <- table(filter(intersects_df, phydist_rounded =="0-5", focal)$Karyotype,
+            filter(intersects_df, phydist_rounded =="0-5", focal)$GARD)
+t1 <- table(filter(intersects_df, phydist_rounded =="5-10", focal)$Karyotype,
+            filter(intersects_df, phydist_rounded =="5-10", focal)$GARD)
+t2 <- table(filter(intersects_df, phydist_rounded =="10-15", focal)$Karyotype,
+            filter(intersects_df, phydist_rounded =="10-15", focal)$GARD)
+t3 <- table(filter(intersects_df, phydist_rounded =="15-20", focal)$Karyotype,
+            filter(intersects_df, phydist_rounded =="15-20", focal)$GARD)
+# t4 <- table(filter(intersects_df, phydist_rounded =="4", focal)$Karyotype,
+#             filter(intersects_df, phydist_rounded =="4", focal)$GARD)
+
+array <- array(data = c(t0,t1,t2,t3), dim = c(2,2,4), 
+      dimnames = list(c("-Karyotype","+Karyotype"),c("-GARD","+GARD"),
+                      c("0-5Ma","5-10Ma","10-15Ma","15-20Ma")))
+Mantel.Haenszel <- mantelhaen.test(array)
+
+chi0 <- associationTest( ~Karyotype + GARD, 
+                         intersects_df[which(intersects_df$focal & intersects_df$phydist_rounded =="0-5"),])
+chi1 <- associationTest( ~Karyotype + GARD, 
+                         intersects_df[which(intersects_df$focal & intersects_df$phydist_rounded =="5-10"),])
+chi2 <- associationTest( ~Karyotype + GARD, 
+                         intersects_df[which(intersects_df$focal & intersects_df$phydist_rounded =="10-15"),])
+#this one departs from expectations
+chi3 <- associationTest( ~Karyotype + GARD, 
+                         intersects_df[which(intersects_df$focal & intersects_df$phydist_rounded =="15-20"),])
